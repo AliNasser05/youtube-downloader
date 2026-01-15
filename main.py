@@ -1,465 +1,582 @@
-#!/usr/bin/env python3
 """
-YouTube Downloader with GUI
-A graphical interface to download YouTube videos
+YouTube Video Downloader - Pure Python Desktop App
+Requirements: PyQt5, yt-dlp, requests
+
+Install with:
+pip install PyQt5 yt-dlp requests
 """
 
-import os
 import sys
-import re
-import threading
-from pathlib import Path
-import tkinter as tk
-from tkinter import ttk, filedialog, messagebox, scrolledtext
+import os
+import subprocess
+import json
+import requests
+from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
+                             QHBoxLayout, QLabel, QLineEdit, QPushButton, 
+                             QComboBox, QProgressBar, QFileDialog, QMessageBox,
+                             QGroupBox, QGridLayout, QSpinBox)
+from PyQt5.QtCore import QThread, pyqtSignal, Qt
+from PyQt5.QtGui import QPixmap, QFont
+import yt_dlp
 
-try:
-    from yt_dlp import YoutubeDL
-except ImportError:
-    print("Error: yt-dlp is not installed.")
-    print("Install it using: pip install yt-dlp")
-    sys.exit(1)
 
+class VideoInfoThread(QThread):
+    """Thread for fetching video information"""
+    finished = pyqtSignal(dict)
+    error = pyqtSignal(str)
 
-class YouTubeDownloaderGUI:
-    def __init__(self, root):
-        self.root = root
-        self.root.title("YouTube Downloader")
-        self.root.geometry("700x600")
-        self.root.resizable(True, True)
-        
-        # Default download path
-        self.download_path = str(Path.home() / "Downloads")
-        self.is_downloading = False
-        
-        self.setup_ui()
-        
-    def setup_ui(self):
-        """Setup the GUI interface."""
-        # Main container with padding
-        main_frame = ttk.Frame(self.root, padding="10")
-        main_frame.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
-        
-        # Configure grid weights
-        self.root.columnconfigure(0, weight=1)
-        self.root.rowconfigure(0, weight=1)
-        main_frame.columnconfigure(1, weight=1)
-        
-        # Title
-        title_label = ttk.Label(
-            main_frame, 
-            text="YouTube Video Downloader", 
-            font=("Arial", 16, "bold")
-        )
-        title_label.grid(row=0, column=0, columnspan=3, pady=(0, 20))
-        
-        # URL Entry
-        ttk.Label(main_frame, text="YouTube URL:").grid(row=1, column=0, sticky=tk.W, pady=5)
-        self.url_entry = ttk.Entry(main_frame, width=50)
-        self.url_entry.grid(row=1, column=1, sticky=(tk.W, tk.E), padx=5, pady=5)
-        
-        # Get Info Button
-        self.info_btn = ttk.Button(main_frame, text="Get Info", command=self.get_video_info)
-        self.info_btn.grid(row=1, column=2, padx=5, pady=5)
-        
-        # Video Info Display
-        info_frame = ttk.LabelFrame(main_frame, text="Video Information", padding="10")
-        info_frame.grid(row=2, column=0, columnspan=3, sticky=(tk.W, tk.E), pady=10)
-        info_frame.columnconfigure(1, weight=1)
-        
-        self.title_label = ttk.Label(info_frame, text="Title: -", wraplength=500)
-        self.title_label.grid(row=0, column=0, columnspan=2, sticky=tk.W, pady=2)
-        
-        self.uploader_label = ttk.Label(info_frame, text="Uploader: -")
-        self.uploader_label.grid(row=1, column=0, columnspan=2, sticky=tk.W, pady=2)
-        
-        self.duration_label = ttk.Label(info_frame, text="Duration: -")
-        self.duration_label.grid(row=2, column=0, columnspan=2, sticky=tk.W, pady=2)
-        
-        # Download Options
-        options_frame = ttk.LabelFrame(main_frame, text="Download Options", padding="10")
-        options_frame.grid(row=3, column=0, columnspan=3, sticky=(tk.W, tk.E), pady=10)
-        options_frame.columnconfigure(1, weight=1)
-        
-        # Download Type
-        ttk.Label(options_frame, text="Type:").grid(row=0, column=0, sticky=tk.W, pady=5)
-        self.download_type = tk.StringVar(value="video")
-        type_frame = ttk.Frame(options_frame)
-        type_frame.grid(row=0, column=1, sticky=tk.W, pady=5)
-        ttk.Radiobutton(type_frame, text="Video", variable=self.download_type, 
-                       value="video", command=self.update_quality_options).pack(side=tk.LEFT, padx=5)
-        ttk.Radiobutton(type_frame, text="Audio Only", variable=self.download_type, 
-                       value="audio", command=self.update_quality_options).pack(side=tk.LEFT, padx=5)
-        
-        # Quality Selection
-        ttk.Label(options_frame, text="Quality:").grid(row=1, column=0, sticky=tk.W, pady=5)
-        self.quality_var = tk.StringVar(value="best")
-        self.quality_combo = ttk.Combobox(options_frame, textvariable=self.quality_var, 
-                                         state="readonly", width=20)
-        self.quality_combo['values'] = ("Best Quality", "1080p", "720p", "480p", "360p")
-        self.quality_combo.current(0)
-        self.quality_combo.grid(row=1, column=1, sticky=tk.W, pady=5)
-        
-        # Format Selection
-        ttk.Label(options_frame, text="Format:").grid(row=2, column=0, sticky=tk.W, pady=5)
-        self.format_var = tk.StringVar(value="mp4")
-        self.format_combo = ttk.Combobox(options_frame, textvariable=self.format_var, 
-                                        state="readonly", width=20)
-        self.format_combo['values'] = ("mp4", "webm")
-        self.format_combo.current(0)
-        self.format_combo.grid(row=2, column=1, sticky=tk.W, pady=5)
-        
-        # Download Location
-        ttk.Label(options_frame, text="Save to:").grid(row=3, column=0, sticky=tk.W, pady=5)
-        location_frame = ttk.Frame(options_frame)
-        location_frame.grid(row=3, column=1, sticky=(tk.W, tk.E), pady=5)
-        location_frame.columnconfigure(0, weight=1)
-        
-        self.location_entry = ttk.Entry(location_frame)
-        self.location_entry.insert(0, self.download_path)
-        self.location_entry.grid(row=0, column=0, sticky=(tk.W, tk.E), padx=(0, 5))
-        
-        browse_btn = ttk.Button(location_frame, text="Browse...", command=self.browse_location)
-        browse_btn.grid(row=0, column=1)
-        
-        # Progress Bar
-        self.progress_var = tk.DoubleVar()
-        self.progress_bar = ttk.Progressbar(
-            main_frame, 
-            variable=self.progress_var, 
-            maximum=100,
-            mode='determinate'
-        )
-        self.progress_bar.grid(row=4, column=0, columnspan=3, sticky=(tk.W, tk.E), pady=10)
-        
-        # Status Label
-        self.status_label = ttk.Label(main_frame, text="Ready", foreground="blue")
-        self.status_label.grid(row=5, column=0, columnspan=3, pady=5)
-        
-        # Download Button
-        self.download_btn = ttk.Button(
-            main_frame, 
-            text="Download", 
-            command=self.start_download,
-            style="Accent.TButton"
-        )
-        self.download_btn.grid(row=6, column=0, columnspan=3, pady=10)
-        
-        # Log/Console Output
-        log_frame = ttk.LabelFrame(main_frame, text="Log", padding="5")
-        log_frame.grid(row=7, column=0, columnspan=3, sticky=(tk.W, tk.E, tk.N, tk.S), pady=5)
-        log_frame.columnconfigure(0, weight=1)
-        log_frame.rowconfigure(0, weight=1)
-        
-        self.log_text = scrolledtext.ScrolledText(log_frame, height=8, state='disabled', wrap=tk.WORD)
-        self.log_text.grid(row=0, column=0, sticky=(tk.W, tk.E, tk.N, tk.S))
-        
-        # Configure grid weights for resizing
-        main_frame.rowconfigure(7, weight=1)
-        
-    def update_quality_options(self):
-        """Update quality options based on download type."""
-        if self.download_type.get() == "audio":
-            self.quality_combo['values'] = ("High (320kbps)", "Medium (192kbps)", "Low (128kbps)")
-            self.format_combo['values'] = ("mp3", "m4a", "wav")
-            self.quality_combo.current(0)
-            self.format_combo.current(0)
-        else:
-            self.quality_combo['values'] = ("Best Quality", "1080p", "720p", "480p", "360p")
-            self.format_combo['values'] = ("mp4", "webm")
-            self.quality_combo.current(0)
-            self.format_combo.current(0)
-    
-    def browse_location(self):
-        """Open folder browser dialog."""
-        folder = filedialog.askdirectory(initialdir=self.download_path)
-        if folder:
-            self.download_path = folder
-            self.location_entry.delete(0, tk.END)
-            self.location_entry.insert(0, folder)
-            self.log_message(f"Download location set to: {folder}")
-    
-    def log_message(self, message):
-        """Add message to log window."""
-        self.log_text.configure(state='normal')
-        self.log_text.insert(tk.END, message + "\n")
-        self.log_text.see(tk.END)
-        self.log_text.configure(state='disabled')
-    
-    def validate_url(self, url):
-        """Validate if the URL is a valid YouTube URL."""
-        youtube_regex = (
-            r'(https?://)?(www\.)?'
-            r'(youtube|youtu|youtube-nocookie)\.(com|be)/'
-            r'(watch\?v=|embed/|v/|.+\?v=)?([^&=%\?]{11})'
-        )
-        return bool(re.match(youtube_regex, url))
-    
-    def get_video_info(self):
-        """Fetch and display video information."""
-        url = self.url_entry.get().strip()
-        
-        if not url:
-            messagebox.showwarning("No URL", "Please enter a YouTube URL")
-            return
-        
-        if not self.validate_url(url):
-            messagebox.showerror("Invalid URL", "Please enter a valid YouTube URL")
-            return
-        
-        self.info_btn.configure(state='disabled')
-        self.status_label.configure(text="Fetching video info...", foreground="blue")
-        self.log_message("Fetching video information...")
-        
-        def fetch_info():
-            ydl_opts = {'quiet': True, 'no_warnings': True}
-            
-            try:
-                with YoutubeDL(ydl_opts) as ydl:
-                    info = ydl.extract_info(url, download=False)
-                    
-                    title = info.get('title', 'Unknown')
-                    uploader = info.get('uploader', 'Unknown')
-                    duration = info.get('duration', 0)
-                    
-                    # Extract format information with file sizes
-                    formats = info.get('formats', [])
-                    format_sizes = self.extract_format_sizes(formats)
-                    
-                    # Update UI in main thread
-                    self.root.after(0, self.update_video_info, title, uploader, duration, format_sizes)
-                    
-            except Exception as e:
-                self.root.after(0, self.show_error, f"Error fetching info: {str(e)}")
-            finally:
-                self.root.after(0, lambda: self.info_btn.configure(state='normal'))
-        
-        threading.Thread(target=fetch_info, daemon=True).start()
-    
-    def extract_format_sizes(self, formats):
-        """Extract file sizes for different resolutions."""
-        size_map = {}
-        
-        # Common resolutions to look for
-        resolutions = ['1080', '720', '480', '360']
-        
-        for fmt in formats:
-            height = fmt.get('height')
-            filesize = fmt.get('filesize') or fmt.get('filesize_approx', 0)
-            
-            if height and filesize:
-                height_str = str(height)
-                # Keep the largest file size for each resolution
-                if height_str in resolutions:
-                    if height_str not in size_map or filesize > size_map[height_str]:
-                        size_map[height_str] = filesize
-        
-        return size_map
-    
-    def format_bytes(self, bytes_size):
-        """Convert bytes to human-readable format."""
-        if bytes_size == 0:
-            return "Unknown"
-        
-        for unit in ['B', 'KB', 'MB', 'GB']:
-            if bytes_size < 1024.0:
-                return f"{bytes_size:.1f} {unit}"
-            bytes_size /= 1024.0
-        return f"{bytes_size:.1f} TB"
-    
-    def update_video_info(self, title, uploader, duration, format_sizes=None):
-        """Update video info labels."""
-        self.title_label.configure(text=f"Title: {title}")
-        self.uploader_label.configure(text=f"Uploader: {uploader}")
-        self.duration_label.configure(text=f"Duration: {duration // 60}:{duration % 60:02d}")
-        self.status_label.configure(text="Ready to download", foreground="green")
-        self.log_message("Video information fetched successfully")
-        
-        # Update quality dropdown with file sizes
-        if format_sizes and self.download_type.get() == "video":
-            quality_options = []
-            
-            # Add "Best Quality" option
-            best_size = max(format_sizes.values()) if format_sizes else 0
-            if best_size > 0:
-                quality_options.append(f"Best Quality ({self.format_bytes(best_size)})")
-            else:
-                quality_options.append("Best Quality")
-            
-            # Add resolution options with sizes
-            for res in ['1080', '720', '480', '360']:
-                if res in format_sizes:
-                    size_str = self.format_bytes(format_sizes[res])
-                    quality_options.append(f"{res}p ({size_str})")
-                else:
-                    quality_options.append(f"{res}p")
-            
-            self.quality_combo['values'] = quality_options
-            self.quality_combo.current(0)
-            
-            # Log available formats
-            self.log_message("Available formats:")
-            for res, size in sorted(format_sizes.items(), key=lambda x: int(x[0]), reverse=True):
-                self.log_message(f"  {res}p: {self.format_bytes(size)}")
-    
-    def show_error(self, message):
-        """Show error message."""
-        messagebox.showerror("Error", message)
-        self.status_label.configure(text="Error occurred", foreground="red")
-        self.log_message(f"ERROR: {message}")
-    
-    def start_download(self):
-        """Start the download process."""
-        if self.is_downloading:
-            messagebox.showwarning("Download in Progress", "A download is already in progress")
-            return
-        
-        url = self.url_entry.get().strip()
-        
-        if not url:
-            messagebox.showwarning("No URL", "Please enter a YouTube URL")
-            return
-        
-        if not self.validate_url(url):
-            messagebox.showerror("Invalid URL", "Please enter a valid YouTube URL")
-            return
-        
-        self.download_path = self.location_entry.get()
-        
-        if not os.path.exists(self.download_path):
-            messagebox.showerror("Invalid Path", "The download path does not exist")
-            return
-        
-        self.is_downloading = True
-        self.download_btn.configure(state='disabled')
-        self.progress_var.set(0)
-        self.status_label.configure(text="Downloading...", foreground="blue")
-        
-        # Start download in separate thread
-        download_thread = threading.Thread(target=self.download_video, args=(url,), daemon=True)
-        download_thread.start()
-    
-    def download_video(self, url):
-        """Download video in separate thread."""
+    def __init__(self, url):
+        super().__init__()
+        self.url = url
+
+    def run(self):
         try:
-            download_type = self.download_type.get()
-            quality = self.quality_var.get()
-            format_type = self.format_var.get()
-            
-            # Map quality selections
-            quality_map = {
-                "Best Quality": "best",
-                "1080p": "1080",
-                "720p": "720",
-                "480p": "480",
-                "360p": "360",
-                "High (320kbps)": "320",
-                "Medium (192kbps)": "192",
-                "Low (128kbps)": "128"
+            ydl_opts = {
+                'quiet': True,
+                'no_warnings': True,
+                'skip_download': True,
             }
             
-            # Extract quality value (handle sizes in parentheses)
-            quality_text = quality
-            if '(' in quality_text:
-                quality_text = quality_text.split('(')[0].strip()
-            
-            quality_value = quality_map.get(quality_text, "best")
-            
-            if download_type == "audio":
-                self.download_audio_file(url, format_type, quality_value)
-            else:
-                self.download_video_file(url, format_type, quality_value)
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(self.url, download=False)
                 
-        except Exception as e:
-            self.root.after(0, self.show_error, str(e))
-        finally:
-            self.is_downloading = False
-            self.root.after(0, lambda: self.download_btn.configure(state='normal'))
-    
-    def download_video_file(self, url, format_type, quality):
-        """Download video file."""
-        self.root.after(0, self.log_message, f"Starting video download ({quality}, {format_type})...")
-        
-        ydl_opts = {
-            'format': f'best[ext={format_type}]/best',
-            'outtmpl': os.path.join(self.download_path, '%(title)s.%(ext)s'),
-            'progress_hooks': [self.progress_hook],
-            'merge_output_format': format_type,
-        }
-        
-        if quality != "best" and quality.isdigit():
-            ydl_opts['format'] = f'best[height<={quality}][ext={format_type}]/best[height<={quality}]/best'
-        
-        try:
-            with YoutubeDL(ydl_opts) as ydl:
-                ydl.download([url])
-            
-            self.root.after(0, self.download_complete, "Video downloaded successfully!")
-            
-        except Exception as e:
-            self.root.after(0, self.show_error, f"Download failed: {str(e)}")
-    
-    def download_audio_file(self, url, format_type, quality):
-        """Download audio file."""
-        self.root.after(0, self.log_message, f"Starting audio download ({format_type})...")
-        
-        ydl_opts = {
-            'format': 'bestaudio/best',
-            'outtmpl': os.path.join(self.download_path, '%(title)s.%(ext)s'),
-            'progress_hooks': [self.progress_hook],
-            'postprocessors': [{
-                'key': 'FFmpegExtractAudio',
-                'preferredcodec': format_type,
-                'preferredquality': quality,
-            }],
-        }
-        
-        try:
-            with YoutubeDL(ydl_opts) as ydl:
-                ydl.download([url])
-            
-            self.root.after(0, self.download_complete, "Audio downloaded successfully!")
-            
-        except Exception as e:
-            self.root.after(0, self.show_error, f"Download failed: {str(e)}")
-    
-    def progress_hook(self, d):
-        """Update progress bar."""
-        if d['status'] == 'downloading':
-            try:
-                downloaded = d.get('downloaded_bytes', 0)
-                total = d.get('total_bytes') or d.get('total_bytes_estimate', 0)
+                # Get available formats with video - prefer formats with both video and audio
+                formats = []
+                seen_heights = set()
                 
-                if total > 0:
-                    percent = (downloaded / total) * 100
-                    self.root.after(0, self.progress_var.set, percent)
+                # First, collect all formats with their sizes
+                all_formats = {}
+                for f in info.get('formats', []):
+                    height = f.get('height')
+                    if height and height not in all_formats:
+                        # Try multiple ways to get file size
+                        filesize = (f.get('filesize') or 
+                                  f.get('filesize_approx') or 
+                                  0)
+                        
+                        # Estimate size based on bitrate if filesize not available
+                        if filesize == 0 and f.get('tbr') and info.get('duration'):
+                            # tbr is in kbps, duration in seconds
+                            estimated_size = (f.get('tbr') * 1000 * info.get('duration')) / 8
+                            filesize = int(estimated_size)
+                        
+                        all_formats[height] = {
+                            'quality': f"{height}p",
+                            'height': height,
+                            'size_mb': round(filesize / (1024 * 1024), 1) if filesize else 0,
+                            'format_id': f.get('format_id'),
+                            'has_audio': f.get('acodec') != 'none'
+                        }
+                
+                # Convert to list and sort
+                formats = sorted(all_formats.values(), key=lambda x: x['height'], reverse=True)
+                
+                # If sizes are still 0, estimate based on quality ratios
+                if formats and formats[0]['size_mb'] > 0:
+                    base_size = formats[0]['size_mb']
+                    base_height = formats[0]['height']
                     
+                    for fmt in formats:
+                        if fmt['size_mb'] == 0:
+                            # Rough estimation: size scales with resolution squared
+                            ratio = (fmt['height'] / base_height) ** 1.5
+                            fmt['size_mb'] = round(base_size * ratio, 1)
+                
+                result = {
+                    'title': info.get('title', 'Unknown'),
+                    'channel': info.get('uploader', 'Unknown'),
+                    'duration': info.get('duration', 0),
+                    'thumbnail': info.get('thumbnail', ''),
+                    'formats': formats
+                }
+                
+                self.finished.emit(result)
+                
+        except Exception as e:
+            self.error.emit(f"Error loading video: {str(e)}")
+
+
+class DownloadThread(QThread):
+    """Thread for downloading video"""
+    progress = pyqtSignal(float)
+    finished = pyqtSignal(str)
+    error = pyqtSignal(str)
+    status = pyqtSignal(str)
+
+    def __init__(self, url, quality, start_time, end_time, save_path, video_title):
+        super().__init__()
+        self.url = url
+        self.quality = quality
+        self.start_time = start_time
+        self.end_time = end_time
+        self.save_path = save_path
+        self.video_title = video_title
+
+    def progress_hook(self, d):
+        if d['status'] == 'downloading':
+            # Try to get percentage from multiple sources
+            percent = 0
+            
+            if 'downloaded_bytes' in d and 'total_bytes' in d and d['total_bytes'] > 0:
+                percent = (d['downloaded_bytes'] / d['total_bytes']) * 100
+            elif 'downloaded_bytes' in d and 'total_bytes_estimate' in d and d['total_bytes_estimate'] > 0:
+                percent = (d['downloaded_bytes'] / d['total_bytes_estimate']) * 100
+            elif '_percent_str' in d:
+                try:
+                    percent_str = d['_percent_str'].strip().replace('%', '')
+                    percent = float(percent_str)
+                except:
+                    pass
+            
+            if percent > 0:
+                self.progress.emit(min(percent, 100))
+                
+            # Emit status message
+            if 'speed' in d and 'eta' in d:
                 speed = d.get('speed', 0)
-                if speed:
+                eta = d.get('eta', 0)
+                if speed and eta:
                     speed_mb = speed / (1024 * 1024)
-                    status_text = f"Downloading... {percent:.1f}% @ {speed_mb:.2f} MB/s"
-                    self.root.after(0, self.status_label.configure, {'text': status_text})
+                    self.status.emit(f"Speed: {speed_mb:.1f} MB/s | ETA: {eta}s")
+                    
+        elif d['status'] == 'finished':
+            self.progress.emit(100)
+            self.status.emit("Processing... (merging audio/video)")
+
+    def run(self):
+        try:
+            # Sanitize filename
+            safe_title = "".join(c for c in self.video_title if c.isalnum() or c in (' ', '-', '_')).strip()
+            safe_title = safe_title[:50]  # Limit length
+            output_file = os.path.join(self.save_path, f"{safe_title}.mp4")
+            
+            ydl_opts = {
+                'format': f'bestvideo[height<={self.quality}]+bestaudio/best[height<={self.quality}]',
+                'outtmpl': output_file,
+                'progress_hooks': [self.progress_hook],
+                'merge_output_format': 'mp4',
+                'quiet': False,
+                'no_warnings': False,
+            }
+            
+            # Add time range if not full video
+            if self.start_time > 0 or self.end_time > 0:
+                ydl_opts['download_ranges'] = yt_dlp.utils.download_range_func(
+                    None, [(self.start_time, self.end_time)]
+                )
+                ydl_opts['force_keyframes_at_cuts'] = True
+            
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                ydl.download([self.url])
+            
+            self.finished.emit(output_file)
+            
+        except Exception as e:
+            self.error.emit(f"Download error: {str(e)}")
+
+
+class YouTubeDownloader(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.video_data = None
+        self.start_time = 0
+        self.end_time = 0
+        self.save_path = ""
+        self.thumbnail_data = None
+        
+        self.init_ui()
+
+    def init_ui(self):
+        self.setWindowTitle('YouTube Video Downloader')
+        self.setGeometry(100, 100, 900, 700)
+        self.setStyleSheet("""
+            QMainWindow {
+                background-color: #1a1a2e;
+            }
+            QWidget {
+                background-color: #1a1a2e;
+                color: #ffffff;
+                font-size: 13px;
+            }
+            QLineEdit {
+                padding: 10px;
+                background-color: #2d2d44;
+                border: 2px solid #3d3d5c;
+                border-radius: 8px;
+                color: #ffffff;
+            }
+            QLineEdit:focus {
+                border: 2px solid #ff4757;
+            }
+            QPushButton {
+                padding: 10px 20px;
+                background-color: #ff4757;
+                border: none;
+                border-radius: 8px;
+                color: #ffffff;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #ff6b81;
+            }
+            QPushButton:disabled {
+                background-color: #555555;
+            }
+            QGroupBox {
+                border: 2px solid #3d3d5c;
+                border-radius: 8px;
+                margin-top: 10px;
+                padding-top: 10px;
+                font-weight: bold;
+            }
+            QGroupBox::title {
+                subcontrol-origin: margin;
+                left: 10px;
+                padding: 0 5px;
+            }
+            QComboBox {
+                padding: 8px;
+                background-color: #2d2d44;
+                border: 2px solid #3d3d5c;
+                border-radius: 8px;
+            }
+            QComboBox:hover {
+                border: 2px solid #ff4757;
+            }
+            QComboBox::drop-down {
+                border: none;
+            }
+            QSpinBox {
+                padding: 8px;
+                background-color: #2d2d44;
+                border: 2px solid #3d3d5c;
+                border-radius: 8px;
+            }
+            QProgressBar {
+                border: 2px solid #3d3d5c;
+                border-radius: 8px;
+                text-align: center;
+                background-color: #2d2d44;
+            }
+            QProgressBar::chunk {
+                background-color: #ff4757;
+                border-radius: 6px;
+            }
+            QLabel {
+                color: #ffffff;
+            }
+        """)
+
+        # Main widget and layout
+        main_widget = QWidget()
+        self.setCentralWidget(main_widget)
+        layout = QVBoxLayout()
+        layout.setSpacing(15)
+        main_widget.setLayout(layout)
+
+        # Title
+        title = QLabel('YouTube Video Downloader')
+        title.setFont(QFont('Arial', 24, QFont.Bold))
+        title.setAlignment(Qt.AlignCenter)
+        layout.addWidget(title)
+
+        # URL Input
+        url_layout = QHBoxLayout()
+        self.url_input = QLineEdit()
+        self.url_input.setPlaceholderText('Enter YouTube URL...')
+        self.load_btn = QPushButton('Load Video')
+        self.load_btn.clicked.connect(self.load_video)
+        url_layout.addWidget(self.url_input, 4)
+        url_layout.addWidget(self.load_btn, 1)
+        layout.addLayout(url_layout)
+
+        # Video Info Group
+        self.info_group = QGroupBox('Video Information')
+        self.info_group.setVisible(False)
+        info_layout = QHBoxLayout()
+        
+        self.thumbnail_label = QLabel()
+        self.thumbnail_label.setFixedSize(240, 135)
+        self.thumbnail_label.setStyleSheet("border: 2px solid #3d3d5c; border-radius: 8px;")
+        info_layout.addWidget(self.thumbnail_label)
+        
+        details_layout = QVBoxLayout()
+        self.title_label = QLabel()
+        self.title_label.setWordWrap(True)
+        self.title_label.setFont(QFont('Arial', 12, QFont.Bold))
+        self.channel_label = QLabel()
+        self.duration_label = QLabel()
+        details_layout.addWidget(self.title_label)
+        details_layout.addWidget(self.channel_label)
+        details_layout.addWidget(self.duration_label)
+        details_layout.addStretch()
+        
+        info_layout.addLayout(details_layout, 1)
+        self.info_group.setLayout(info_layout)
+        layout.addWidget(self.info_group)
+
+        # Time Range Group
+        self.time_group = QGroupBox('Download Range')
+        self.time_group.setVisible(False)
+        time_layout = QGridLayout()
+        
+        # Start time
+        time_layout.addWidget(QLabel('Start Time (seconds):'), 0, 0)
+        self.start_spin = QSpinBox()
+        self.start_spin.setMaximum(99999)
+        self.start_spin.valueChanged.connect(self.update_time_range)
+        time_layout.addWidget(self.start_spin, 0, 1)
+        
+        start_btn_layout = QHBoxLayout()
+        self.start_back_btn = QPushButton('-5s')
+        self.start_back_btn.clicked.connect(lambda: self.adjust_time('start', -5))
+        self.start_forward_btn = QPushButton('+5s')
+        self.start_forward_btn.clicked.connect(lambda: self.adjust_time('start', 5))
+        start_btn_layout.addWidget(self.start_back_btn)
+        start_btn_layout.addWidget(self.start_forward_btn)
+        time_layout.addLayout(start_btn_layout, 0, 2)
+        
+        # End time
+        time_layout.addWidget(QLabel('End Time (seconds):'), 1, 0)
+        self.end_spin = QSpinBox()
+        self.end_spin.setMaximum(99999)
+        self.end_spin.valueChanged.connect(self.update_time_range)
+        time_layout.addWidget(self.end_spin, 1, 1)
+        
+        end_btn_layout = QHBoxLayout()
+        self.end_back_btn = QPushButton('-5s')
+        self.end_back_btn.clicked.connect(lambda: self.adjust_time('end', -5))
+        self.end_forward_btn = QPushButton('+5s')
+        self.end_forward_btn.clicked.connect(lambda: self.adjust_time('end', 5))
+        end_btn_layout.addWidget(self.end_back_btn)
+        end_btn_layout.addWidget(self.end_forward_btn)
+        time_layout.addLayout(end_btn_layout, 1, 2)
+        
+        # Time display
+        self.time_display = QLabel()
+        time_layout.addWidget(self.time_display, 2, 0, 1, 3)
+        
+        self.time_group.setLayout(time_layout)
+        layout.addWidget(self.time_group)
+
+        # Resolution Group
+        self.resolution_group = QGroupBox('Select Resolution')
+        self.resolution_group.setVisible(False)
+        res_layout = QVBoxLayout()
+        
+        res_select_layout = QHBoxLayout()
+        res_select_layout.addWidget(QLabel('Quality:'))
+        self.resolution_combo = QComboBox()
+        self.resolution_combo.currentIndexChanged.connect(self.update_estimated_size)
+        res_select_layout.addWidget(self.resolution_combo, 1)
+        res_layout.addLayout(res_select_layout)
+        
+        self.size_label = QLabel('Estimated size: 0 MB')
+        res_layout.addWidget(self.size_label)
+        
+        self.resolution_group.setLayout(res_layout)
+        layout.addWidget(self.resolution_group)
+
+        # Save Location Group
+        self.save_group = QGroupBox('Save Location')
+        self.save_group.setVisible(False)
+        save_layout = QHBoxLayout()
+        
+        self.save_path_input = QLineEdit()
+        self.save_path_input.setReadOnly(True)
+        self.save_path_input.setPlaceholderText('Click Browse to select folder...')
+        self.browse_btn = QPushButton('Browse')
+        self.browse_btn.clicked.connect(self.browse_folder)
+        
+        save_layout.addWidget(self.save_path_input, 4)
+        save_layout.addWidget(self.browse_btn, 1)
+        self.save_group.setLayout(save_layout)
+        layout.addWidget(self.save_group)
+
+        # Progress Bar
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setVisible(False)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.setFormat("%p%")
+        layout.addWidget(self.progress_bar)
+        
+        # Status Label
+        self.status_label = QLabel()
+        self.status_label.setVisible(False)
+        self.status_label.setAlignment(Qt.AlignCenter)
+        self.status_label.setStyleSheet("color: #a0a0a0; font-size: 12px;")
+        layout.addWidget(self.status_label)
+
+        # Download Button
+        self.download_btn = QPushButton('Start Download')
+        self.download_btn.setVisible(False)
+        self.download_btn.clicked.connect(self.start_download)
+        self.download_btn.setMinimumHeight(50)
+        layout.addWidget(self.download_btn)
+
+        layout.addStretch()
+
+    def format_time(self, seconds):
+        mins = int(seconds // 60)
+        secs = int(seconds % 60)
+        return f"{mins}:{secs:02d}"
+
+    def load_video(self):
+        url = self.url_input.text().strip()
+        if not url:
+            QMessageBox.warning(self, 'Error', 'Please enter a valid YouTube URL')
+            return
+
+        self.load_btn.setEnabled(False)
+        self.load_btn.setText('Loading...')
+        
+        self.video_thread = VideoInfoThread(url)
+        self.video_thread.finished.connect(self.on_video_loaded)
+        self.video_thread.error.connect(self.on_video_error)
+        self.video_thread.start()
+
+    def on_video_loaded(self, data):
+        self.video_data = data
+        self.load_btn.setEnabled(True)
+        self.load_btn.setText('Load Video')
+        
+        # Update UI
+        self.title_label.setText(data['title'])
+        self.channel_label.setText(f"Channel: {data['channel']}")
+        self.duration_label.setText(f"Duration: {self.format_time(data['duration'])}")
+        
+        # Load thumbnail
+        if data['thumbnail']:
+            try:
+                response = requests.get(data['thumbnail'])
+                pixmap = QPixmap()
+                pixmap.loadFromData(response.content)
+                self.thumbnail_label.setPixmap(pixmap.scaled(240, 135, Qt.KeepAspectRatio, Qt.SmoothTransformation))
             except:
                 pass
-                
-        elif d['status'] == 'finished':
-            self.root.after(0, self.progress_var.set, 100)
-            self.root.after(0, self.status_label.configure, {'text': 'Processing...', 'foreground': 'blue'})
-            self.root.after(0, self.log_message, "Download finished, processing...")
-    
-    def download_complete(self, message):
-        """Handle download completion."""
-        self.status_label.configure(text=message, foreground="green")
-        self.log_message(message)
-        self.progress_var.set(100)
-        messagebox.showinfo("Success", f"{message}\n\nSaved to: {self.download_path}")
+        
+        # Set time range
+        self.start_time = 0
+        self.end_time = data['duration']
+        self.start_spin.setMaximum(data['duration'])
+        self.end_spin.setMaximum(data['duration'])
+        self.start_spin.setValue(0)
+        self.end_spin.setValue(data['duration'])
+        
+        # Populate resolutions
+        self.resolution_combo.clear()
+        for fmt in data['formats']:
+            size_text = f" (~{fmt['size_mb']} MB)" if fmt['size_mb'] > 0 else ""
+            self.resolution_combo.addItem(f"{fmt['quality']}{size_text}", fmt['height'])
+        
+        # Show all groups
+        self.info_group.setVisible(True)
+        self.time_group.setVisible(True)
+        self.resolution_group.setVisible(True)
+        self.save_group.setVisible(True)
+        self.download_btn.setVisible(True)
+        
+        self.update_time_range()
+
+    def on_video_error(self, error):
+        self.load_btn.setEnabled(True)
+        self.load_btn.setText('Load Video')
+        QMessageBox.critical(self, 'Error', error)
+
+    def adjust_time(self, which, delta):
+        if which == 'start':
+            new_val = max(0, min(self.start_spin.value() + delta, self.end_spin.value() - 1))
+            self.start_spin.setValue(new_val)
+        else:
+            new_val = max(self.start_spin.value() + 1, min(self.end_spin.value() + delta, self.video_data['duration']))
+            self.end_spin.setValue(new_val)
+
+    def update_time_range(self):
+        self.start_time = self.start_spin.value()
+        self.end_time = self.end_spin.value()
+        
+        if self.video_data:
+            duration = self.end_time - self.start_time
+            self.time_display.setText(
+                f"Selected range: {self.format_time(self.start_time)} to {self.format_time(self.end_time)} "
+                f"(Duration: {self.format_time(duration)})"
+            )
+        
+        self.update_estimated_size()
+
+    def update_estimated_size(self):
+        if not self.video_data:
+            return
+        
+        current_index = self.resolution_combo.currentIndex()
+        if current_index < 0:
+            return
+        
+        fmt = self.video_data['formats'][current_index]
+        if fmt['size_mb'] > 0:
+            ratio = (self.end_time - self.start_time) / self.video_data['duration']
+            estimated = round(fmt['size_mb'] * ratio, 1)
+            self.size_label.setText(f"Estimated size: {estimated} MB")
+        else:
+            self.size_label.setText("Estimated size: Unknown")
+
+    def browse_folder(self):
+        folder = QFileDialog.getExistingDirectory(self, 'Select Download Folder')
+        if folder:
+            self.save_path = folder
+            self.save_path_input.setText(folder)
+
+    def start_download(self):
+        if not self.save_path:
+            QMessageBox.warning(self, 'Error', 'Please select a save location')
+            return
+        
+        quality = self.resolution_combo.currentData()
+        
+        self.download_btn.setEnabled(False)
+        self.download_btn.setText('Downloading...')
+        self.progress_bar.setVisible(True)
+        self.progress_bar.setValue(0)
+        self.status_label.setVisible(True)
+        self.status_label.setText('Starting download...')
+        
+        self.download_thread = DownloadThread(
+            self.url_input.text().strip(),
+            quality,
+            self.start_time,
+            self.end_time,
+            self.save_path,
+            self.video_data['title']
+        )
+        self.download_thread.progress.connect(self.on_download_progress)
+        self.download_thread.status.connect(self.on_download_status)
+        self.download_thread.finished.connect(self.on_download_finished)
+        self.download_thread.error.connect(self.on_download_error)
+        self.download_thread.start()
+
+    def on_download_progress(self, percent):
+        self.progress_bar.setValue(int(percent))
+
+    def on_download_status(self, status):
+        self.status_label.setText(status)
+
+    def on_download_finished(self, filepath):
+        self.download_btn.setEnabled(True)
+        self.download_btn.setText('Start Download')
+        self.progress_bar.setValue(100)
+        self.status_label.setText('Download complete!')
+        QMessageBox.information(self, 'Success', f'Video downloaded successfully!\n\nSaved to:\n{filepath}')
+
+    def on_download_error(self, error):
+        self.download_btn.setEnabled(True)
+        self.download_btn.setText('Start Download')
+        self.progress_bar.setVisible(False)
+        self.status_label.setVisible(False)
+        QMessageBox.critical(self, 'Error', error)
 
 
-def main():
-    """Main function to run the GUI."""
-    root = tk.Tk()
-    app = YouTubeDownloaderGUI(root)
-    root.mainloop()
-
-
-if __name__ == "__main__":
-    main()
+if __name__ == '__main__':
+    app = QApplication(sys.argv)
+    window = YouTubeDownloader()
+    window.show()
+    sys.exit(app.exec_())
