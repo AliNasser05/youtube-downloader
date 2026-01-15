@@ -1,82 +1,108 @@
-# 🎬 YouTube Downloader
+# YouTube Video Downloader
 
-A simple and powerful graphical interface application built with **Python** and **Tkinter** for downloading YouTube videos and audio. This application utilizes the robust **`yt-dlp`** library for handling all the heavy lifting of media fetching and processing.
+A modern desktop application for downloading YouTube videos with a dark-themed interface. Built with Python and PyQt5, this downloader offers precise control over video quality and download ranges.
 
+## Features
 
+- **Modern Dark UI**: Eye-friendly interface with smooth interactions and visual feedback
+- **Video Preview**: Display video thumbnail, title, channel, and duration before downloading
+- **Quality Selection**: Choose from available resolutions with estimated file sizes
+- **Time Range Selection**: Download specific segments of videos instead of the entire content
+- **Progress Tracking**: Real-time download progress with speed and ETA indicators
+- **Smart Format Selection**: Automatically selects the best video and audio combination
 
----
+## Screenshots
 
-## ✨ Features
-
-* **GUI Interface:** Easy-to-use graphical user interface built with **Tkinter**.
-* **Video & Audio Download:** Choose to download the full **video** or **audio only** (MP3, M4A, WAV).
-* **Quality Selection:** Select video quality (**1080p, 720p**, etc.) or audio bitrate (**320kbps, 192kbps**, etc.).
-* **Format Choice:** Select output format (**MP4, WebM** for video; **MP3, M4A, WAV** for audio).
-* **Progress Tracking:** Real-time **progress bar** and **status updates**.
-* **Info Fetching:** Get video **title, uploader, and duration** before downloading.
-* **Download Location:** Easily browse and set the save destination.
-* **Multi-threaded:** Downloading runs in a separate thread to keep the GUI responsive.
-
----
-## 🖼️ Screenshot
-<!-- <img width="881" height="793" alt="screenshot" src="https://github.com/user-attachments/assets/0369b327-98f9-445d-8205-16bc42424e04" /> -->
-<img width="500" height="600" alt="screenshot" src="https://github.com/user-attachments/assets/0369b327-98f9-445d-8205-16bc42424e04" />
+<img width="902" height="792" alt="screenshot" src="https://github.com/user-attachments/assets/4d42741b-ae1c-4d6d-97e1-f993670c1b71" />
 
 
----
+## Requirements
 
-## ⚙️ Requirements
+- Python 3.7 or higher
+- PyQt5
+- yt-dlp
+- requests
 
-This application requires **Python 3.x** and the following libraries:
+## Installation
 
-* **`tkinter`**: Standard Python GUI library (usually included with Python installation).
-* **`yt-dlp`**: The primary media downloading engine.
-* **`ffmpeg` or `libav`**: Required by `yt-dlp` for format conversion and merging, especially for audio downloads. You must install this separately on your system.
+1. **Clone or download this repository**
 
----
-
-## 🚀 Installation
-
-### 1. Install Dependencies
-
-You'll need `yt-dlp` and optionally `ffmpeg` for advanced audio/video processing.
+2. **Install required dependencies:**
 
 ```bash
-# Install yt-dlp
-pip install yt-dlp
-
-# Install ffmpeg/libav on your system
-# (e.g., on Ubuntu/Debian: sudo apt install ffmpeg)
-# (e.g., on macOS via Homebrew: brew install ffmpeg)
-# (e.g., on Windows, download from ffmpeg.org and add to PATH)
+pip install PyQt5 yt-dlp requests
 ```
 
-### 2. Clone the Repository
-Clone this repository and navigate to the project directory. Replace `YourUsername/youtube-downloader.git` with the correct path to your repository on GitHub.
+## Usage
 
-```Bash
+1. **Launch the application:**
 
-git clone https://github.com/YourUsername/youtube-downloader.git
-cd youtube-downloader
+```bash
+python youtube_downloader.py
 ```
 
----
-## 💻 Usage
-Run the Python script directly to launch the GUI application:
+## Features in Detail
 
-```Bash
-python3 youtube_downloader.py
+### Time Range Selection
+
+- Set custom start and end times using spinboxes
+- Quick adjustment buttons (±5 seconds) for fine-tuning
+- Real-time display of selected duration
+- Estimated file size updates based on selected range
+
+### Quality Options
+
+- Multiple resolution options from highest to lowest available
+- Estimated file sizes displayed for each quality option
+- Automatic merging of best video and audio streams
+
+### Download Progress
+
+- Real-time progress bar showing download percentage
+- Download speed and estimated time remaining
+- Status updates during processing and merging stages
+
+## Technical Details
+
+- **Threading**: Uses QThread for non-blocking video loading and downloading
+- **Video Processing**: Powered by yt-dlp for robust YouTube video extraction
+- **Format Selection**: Intelligently selects formats with both video and audio
+- **File Naming**: Automatically sanitizes video titles for safe filenames
+
+## Troubleshooting
+
+### "Error loading video"
+- Verify the YouTube URL is correct and accessible
+- Check your internet connection
+- Some videos may be region-restricted or age-restricted
+
+### Download fails or stalls
+- Ensure you have sufficient disk space
+- Try selecting a different quality option
+- Check if ffmpeg is installed (yt-dlp may need it for format merging)
+
+### Missing ffmpeg
+yt-dlp requires ffmpeg for merging video and audio streams. Install it:
+
+**Windows:**
+- Download from [ffmpeg.org](https://ffmpeg.org/download.html)
+- Add to system PATH
+
+**macOS:**
+```bash
+brew install ffmpeg
 ```
 
-Steps:
-* **Enter URL:** Paste the YouTube video URL into the "YouTube URL" field.
+**Linux:**
+```bash
+sudo apt install ffmpeg  # Debian/Ubuntu
+sudo yum install ffmpeg  # Fedora/RHEL
+```
 
-* **Get Info:** Click the "Get Info" button to fetch and display the video details (Title, Uploader, Duration) and populate the quality options with estimated file sizes.
+## License
 
-* **Select Options:** Choose the Type (Video or Audio Only), Quality, and Format you prefer.
+This project is provided as-is for educational purposes. Please respect YouTube's Terms of Service and copyright laws when downloading content.
 
-* **Set Location:** Optionally, click "Browse..." to change the save location.
+## Disclaimer
 
-* **Download:** Click the "Download" button to start the process.
-
-The Progress Bar will update in real-time, and status messages will appear in the Log section.
+This tool is intended for downloading videos you have permission to download. Users are responsible for ensuring their use complies with applicable laws and YouTube's Terms of Service.
